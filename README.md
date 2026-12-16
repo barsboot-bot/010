@@ -90,7 +90,13 @@ scripts\build-windows.bat  :: соберёт dist\ds4hub.exe
 `app\build.bat` сам находит Visual Studio через `vswhere`, компилирует все модули из `app\src`,
 `third_party\ViGEmClient\src\ViGEmClient.cpp` и ресурсы `app\app.rc` (значок, манифест
 Common Controls 6 + DPI PerMonitorV2 + `asInvoker`, VERSIONINFO 1.0.0.0), линкует GUI-подсистему.
-Для MinGW-w64: `set CC=g++` и запустить тот же `app\build.bat`.
+Для MinGW-w64: `set CC=g++` и запустить тот же `app\build.bat`. Если MSVC не установлен, а `g++`
+есть в PATH, скрипт сам собирает через MinGW-w64 (понятное сообщение — только когда нет ни того
+ни другого, со ссылкой на Build Tools).
+
+Любой из этих `.bat` можно запускать **двойным кликом**: окно не закрывается само — вывод
+сборки («Built …/Done» или ошибки) остаётся до нажатия клавиши. Пауза отключается переменной
+окружения `DS4HUB_NOPAUSE=1` (для скриптов/CI).
 
 Кросс-сборка из Linux (zig 0.17+):
 

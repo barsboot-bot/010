@@ -2,12 +2,11 @@
 
 ## Что нужно
 
-- **Windows 10/11 x64** + Visual Studio 2019/2022 с рабочей нагрузкой «Разработка классических
-  приложений на C++» (компилятор `cl.exe` и `rc.exe`). `app\build.bat` находит VS через
-  `vswhere.exe` сам, запускать из Developer Command Prompt не обязательно.
-- Либо **MinGW-w64** (g++ с поддержкой C++17 и `windres`): `set CC=g++` и тот же
-  `app\build.bat`, либо `g++ -municode -mwindows ...` вручную (список файлов и библиотек — в
-  скрипте).
+- **Windows 10/11 x64** + один из компиляторов: **Visual Studio 2019/2022** с рабочей
+  нагрузкой «Разработка классических приложений на C++» (компиляторы `cl.exe` и `rc.exe`) —
+  `app\build.bat` находит VS через `vswhere.exe` сам, запускать из Developer Command Prompt не
+  обязательно; либо **MinGW-w64** (g++ с поддержкой C++17 и `windres`) в PATH — если MSVC не
+  найден, скрипт собирает через g++ автоматически.
 - Либо **zig 0.17+** (кросс-сборка из Linux, macOS): `sh scripts/build-zig.sh <zig> <out.exe>`.
   zig несёт заголовки и библиотеки mingw-w64, `rc` для ресурсов и `lld` для линковки; ничего
   доустанавливать не нужно. В репозитории это единственный способ, которым проверялась сборка
@@ -27,6 +26,12 @@ setup\package.bat                     :: dist\ds4hub.exe + dist\DS4Hub-Setup-1.0
 ```sh
 sh scripts/build-zig.sh /path/to/zig dist/ds4hub.exe   # Linux/macOS → PE64
 ```
+
+**Двойной клик**: все три `.bat` (`app\build.bat`, `scripts\build-windows.bat`,
+`setup\package.bat`) при запуске из Проводника (`cmd /c ...`) не закрывают окно сразу — печатают
+итог (или ошибку с указанием, чего не хватает: MSVC/Build Tools либо g++) и ждут клавишу.
+Пауза отключается `DS4HUB_NOPAUSE=1`; вложенный `call app\build.bat` из обёрток тоже идёт без
+паузы — общая остаётся у обёртки.
 
 `app\build.bat` компилирует:
 
