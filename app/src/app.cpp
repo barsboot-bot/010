@@ -84,7 +84,9 @@ static VOID CALLBACK OnX360Notification(PVIGEM_CLIENT, PVIGEM_TARGET, UCHAR larg
 
 // Отправка выходного отчёта на реальный геймпад (свет/вибрация).
 // Отчёт уходит, только если что-то изменилось или принудительно (force).
-static void SendPadOutput(HidPad& pad, PadWorker* w, const Settings& s, uint8_t small, uint8_t large, double nowMs, bool force) {
+// weak/strong — малый и большой мотор. Имена small/large запрещены: small — это
+// макрос Windows SDK (rpcndr.h: #define small char), large рядом с ним тоже не использовать.
+static void SendPadOutput(HidPad& pad, PadWorker* w, const Settings& s, uint8_t weak, uint8_t strong, double nowMs, bool force) {
     uint8_t rgb[3] = {0, 0, 0};
     bool emu = w->emulating.load();
     int batt = w->lastOutBattery;
@@ -113,13 +115,13 @@ static void SendPadOutput(HidPad& pad, PadWorker* w, const Settings& s, uint8_t 
         int pct = speaker ? s.audioSpeakerVolume : s.audioHeadphoneVolume;
         uint8_t vol = Ds4VolumeByte(ClampI(pct, 0, 100));
         uint8_t poll = w->btAudioActive ? 0 : 4;
-        len = (DWORD)Ds4BuildOutputBtAudio(buf, small, large, rgb[0], rgb[1], rgb[2], poll, armAudio, speaker, vol);
+        len = (DWORD)Ds4BuildOutputBtAudio(buf, weak, strong, rgb[0], rgb[1], rgb[2], poll, armAudio, speaker, vol);
     } else if (Ds4UsbHasAudio(w->info.pid)) {
         uint8_t volHp = Ds4VolumeByte(ClampI(s.audioHeadphoneVolume, 0, 100));
         uint8_t volSp = Ds4VolumeByte(ClampI(s.audioSpeakerVolume, 0, 100));
-        len = (DWORD)Ds4BuildOutputUsbAudio(buf, small, large, rgb[0], rgb[1], rgb[2], armAudio, route, volHp, volSp);
+        len = (DWORD)Ds4BuildOutputUsbAudio(buf, weak, strong, rgb[0], rgb[1], rgb[2], armAudio, route, volHp, volSp);
     } else {
-        len = (DWORD)Ds4BuildOutputUsb(buf, small, large, rgb[0], rgb[1], rgb[2], 0, 0);
+        len = (DWORD)Ds4BuildOutputUsb(buf, weak, strong, rgb[0], rgb[1], rgb[2], 0, 0);
     }
 
     // USB-аудио: маршрут E0 пишем feature-отчётом после отчёта с вибрацией (как в PadForge #546).
@@ -419,13 +421,13 @@ DWORD WINAPI PadManager::WorkerThread(LPVOID param) {
         if (s.stickMouse) w->stickMouse.Update(state, s, dt);
 
         // Свет и вибрация.
-        uint8_t small = 0, large = 0;
+        uint8_t weak = 0, strong = 0;
         if (s.rumble && w->target) {
-            large = (uint8_t)w->rumbleStrong.load();
-            small = (uint8_t)w->rumbleWeak.load();
+            strong = (uint8_t)w->rumbleStrong.load();
+            weak = (uint8_t)w->rumbleWeak.load();
         }
         bool force = !w->outInit || now - w->lastOutputMs > 4000;
-        SendPadOutput(pad, w, s, small, large, now, force);
+        SendPadOutput(pad, w, s, weak, strong, now, force);
 
         // Публикация состояния для UI.
         EnterCriticalSection(&w->lock);

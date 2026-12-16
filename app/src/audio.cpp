@@ -290,7 +290,7 @@ void ConvertFrame(const BYTE* data, UINT32 f, int channels, int bits, bool isFlo
             r = x[f * 2 + 1] / 32768.0f;
         } else {
             float fl = x[f * channels], fr = x[f * channels + 1];
-            float fc = channels > 2 ? x[f * channels + 2] : 0;
+            float fc = channels > 2 ? (float)x[f * channels + 2] : 0.0f;
             l = (fl + 0.7071f * fc) * 0.75f / 32768.0f;
             r = (fr + 0.7071f * fc) * 0.75f / 32768.0f;
         }

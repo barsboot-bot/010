@@ -22,13 +22,14 @@ bool FileExists(const std::wstring& path) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 std::wstring Format(const wchar_t* fmt, ...) {
-    wchar_t small[1024];
+    // Не named small: Windows SDK (rpcndr.h) определяет #define small char.
+    wchar_t buf[1024];
     va_list ap;
     va_start(ap, fmt);
-    int n = _vsnwprintf(small, 1023, fmt, ap);
+    int n = _vsnwprintf(buf, 1023, fmt, ap);
     va_end(ap);
     if (n < 0) n = 1023;
-    if (n < 1023) { small[n] = 0; return small; }
+    if (n < 1023) { buf[n] = 0; return buf; }
     std::vector<wchar_t> big((size_t)n + 2);
     va_start(ap, fmt);
     _vsnwprintf(big.data(), big.size() - 1, fmt, ap);

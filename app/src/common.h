@@ -17,6 +17,12 @@
 #include <hidsdi.h>
 #include <bthdef.h>
 #include <bluetoothapis.h>
+// Windows SDK (rpcndr.h через windows.h) содержит #define small char — этот макрос
+// ломает любые идентификаторы с именем small (ошибка C2632 у MSVC). Гасим сразу
+// после заголовков SDK; в коде имена small/large не использовать (см. app.cpp).
+#ifdef small
+#undef small
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

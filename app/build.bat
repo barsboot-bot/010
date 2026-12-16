@@ -52,7 +52,7 @@ if "%OUT%"=="" set "OUT=ds4hub.exe"
 if not exist obj mkdir obj
 rem The icon, manifest and version info (app.rc references app.manifest).
 rc /nologo /fo obj\app.res app.rc || goto fail
-cl /nologo /EHsc /O2 /W3 /std:c++17 /DUNICODE /D_UNICODE /utf-8 ^
+cl /nologo /EHsc /O2 /W3 /std:c++17 /DUNICODE /D_UNICODE /utf-8 /D_CRT_SECURE_NO_WARNINGS ^
    /I"src" /I"third_party\ViGEmClient\include" ^
    /Foobj\ ^
    src\config.cpp src\ds4.cpp src\hid.cpp src\mapping.cpp ^
