@@ -7,3 +7,6 @@
 app/obj/
 dist/
 setup/redist/
+
+# cross-built preview exe kept for download (not part of the source tree)
+artifacts/
