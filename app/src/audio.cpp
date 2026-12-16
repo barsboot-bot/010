@@ -24,6 +24,16 @@
 #include <map>
 #include <mutex>
 
+#ifdef _MSC_VER
+// Windows SDK не кладёт эти GUID в uuid.lib (и mmdevapi.lib не помогает) — LNK2019.
+// Определяем их сами через __uuidof, как в MSDN «About MMDevice API»; MinGW/clang
+// получает те же имена от initguid.h + заголовков mingw, поэтому блок только для MSVC.
+const CLSID CLSID_MMDeviceEnumerator = __uuidof(MMDeviceEnumerator);
+const IID IID_IMMDeviceEnumerator = __uuidof(IMMDeviceEnumerator);
+const IID IID_IAudioClient = __uuidof(IAudioClient);
+const IID IID_IAudioCaptureClient = __uuidof(IAudioCaptureClient);
+#endif
+
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
