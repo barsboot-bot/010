@@ -1,5 +1,5 @@
 @echo off
-rem Builds ds4hub.exe with the MSVC command-line tools (Visual Studio 2019/2022, x64).
+rem Builds ds4hub.exe with the MSVC command-line tools (Visual Studio 2019 or newer, x64).
 rem Works from any prompt: finds Visual Studio's x64 tools itself.
 rem   build.bat [name.exe]   builds under another name (default: ds4hub.exe next to this file).
 rem Sources are plain C++17 + Win32; third_party\ViGEmClient is compiled in.
@@ -36,9 +36,10 @@ goto mingw
 echo.
 echo ERROR: neither MSVC nor g++ was found.
 echo Install ONE of the following:
-echo   - Visual Studio 2019/2022 or Build Tools for Visual Studio, workload
-echo     "Desktop development with C++" (x64):
-echo     https://visualstudio.microsoft.com/ru/visual-cpp-build-tools/
+echo   - Build Tools for Visual Studio (any VS 2019 or newer), workload
+echo     "Desktop development with C++" (x64) - direct download:
+echo     https://aka.ms/vs/stable/vs_BuildTools.exe
+echo     (all downloads: https://visualstudio.microsoft.com/ru/downloads/ )
 echo   - MinGW-w64 (g++ and windres on PATH).
 echo.
 echo See docs\BUILD.md for details.
