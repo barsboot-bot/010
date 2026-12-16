@@ -145,6 +145,10 @@ void SettingsLoad(Settings& s) {
     s.startMinimized = ReadDword(k, L"StartMinimized", d.startMinimized) != 0;
     s.lowBatteryFlash = ReadDword(k, L"LowBatteryFlash", d.lowBatteryFlash) != 0;
     s.lightOffWhenNotEmulating = ReadDword(k, L"LightOffWhenNotEmulating", d.lightOffWhenNotEmulating) != 0;
+    s.audioStream = ReadDword(k, L"AudioStream", d.audioStream) != 0;
+    s.audioRoute = ClampI((int)ReadDword(k, L"AudioRoute", d.audioRoute), kAudioRouteJack, kAudioRouteSpeaker);
+    s.audioHeadphoneVolume = ClampI((int)ReadDword(k, L"AudioHeadphoneVolume", d.audioHeadphoneVolume), 0, 100);
+    s.audioSpeakerVolume = ClampI((int)ReadDword(k, L"AudioSpeakerVolume", d.audioSpeakerVolume), 0, 100);
     RegCloseKey(k);
 }
 
@@ -183,5 +187,9 @@ void SettingsSave(const Settings& s) {
     WriteDword(k, L"StartMinimized", s.startMinimized ? 1 : 0);
     WriteDword(k, L"LowBatteryFlash", s.lowBatteryFlash ? 1 : 0);
     WriteDword(k, L"LightOffWhenNotEmulating", s.lightOffWhenNotEmulating ? 1 : 0);
+    WriteDword(k, L"AudioStream", s.audioStream ? 1 : 0);
+    WriteDword(k, L"AudioRoute", (DWORD)s.audioRoute);
+    WriteDword(k, L"AudioHeadphoneVolume", (DWORD)s.audioHeadphoneVolume);
+    WriteDword(k, L"AudioSpeakerVolume", (DWORD)s.audioSpeakerVolume);
     RegCloseKey(k);
 }

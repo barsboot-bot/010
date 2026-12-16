@@ -1,4 +1,5 @@
 #include "app.h"
+#include "audio.h"
 #include "mapping.h"
 #include "mouse.h"
 #include "input.h"
@@ -49,6 +50,16 @@ struct PadWorker {
     int lastOutBattery = -2;
     bool outInit = false;
 
+    // Звук (только поток воркера).
+    bool btAudioActive = false;      // BT-поток 0x17 запущен
+    bool usbAudioActive = false;     // звук включён настройками (USB v2 / dongle)
+    double audioTryMs = -10000;      // последняя попытка старта BT-потока (первая — сразу)
+    bool audioFailLogged = false;
+    uint8_t outputRoute = 0xFF;      // последний успешно записанный маршрут E0
+    uint8_t routeWindowFor = 0xFF;   // маршрут, для которого открыто окно повторов
+    double routeFirstMs = 0, routeLastMs = 0;
+    bool routeGaveUp = false;
+
     // Гироскоп: авто-подстройка смещения, если калибровка не пришла.
     bool gyroOffsetValid = false;
     double gyroOff[3] = {0, 0, 0};
@@ -86,19 +97,70 @@ static void SendPadOutput(HidPad& pad, PadWorker* w, const Settings& s, uint8_t 
     }
     uint8_t buf[78] = {};
     DWORD len = 0;
-    if (pad.IsBluetooth()) {
-        len = (DWORD)Ds4BuildOutputBt(buf, small, large, rgb[0], rgb[1], rgb[2], 0, 0, 4);
+    // Стиль отчёта: BT и dongle говорят отчётом 0x11; USB v2 — 0x05.
+    const bool btStyle = pad.IsBluetooth();
+    // Маршрут E0 умеют USB v2 (09CC, по проводу) и dongle (0BA0) — не BT-геймпады.
+    const bool e0Capable = w->info.dongle || (!btStyle && Ds4UsbHasAudio(w->info.pid));
+    // Включённый аудиотракт: у BT-геймпада это поток 0x17, у USB v2/dongle — звук по USB.
+    const bool armAudio = (btStyle && !w->info.dongle) ? w->btAudioActive : w->usbAudioActive;
+    uint8_t route = kDs4UsbRouteJack;
+    if (e0Capable && armAudio)
+        route = (s.audioRoute == kAudioRouteSpeaker) ? kDs4UsbRouteSpeaker : kDs4UsbRouteJack;
+    if (btStyle) {
+        // Аудиотракт: пока идёт поток 0x17 — poll 0 (как в DS4Native), иначе обычные 4 мс.
+        // У dongle потока нет (звук по USB), поэтому его poll всегда 4.
+        bool speaker = armAudio && s.audioRoute == kAudioRouteSpeaker;
+        int pct = speaker ? s.audioSpeakerVolume : s.audioHeadphoneVolume;
+        uint8_t vol = Ds4VolumeByte(ClampI(pct, 0, 100));
+        uint8_t poll = w->btAudioActive ? 0 : 4;
+        len = (DWORD)Ds4BuildOutputBtAudio(buf, small, large, rgb[0], rgb[1], rgb[2], poll, armAudio, speaker, vol);
+    } else if (Ds4UsbHasAudio(w->info.pid)) {
+        uint8_t volHp = Ds4VolumeByte(ClampI(s.audioHeadphoneVolume, 0, 100));
+        uint8_t volSp = Ds4VolumeByte(ClampI(s.audioSpeakerVolume, 0, 100));
+        len = (DWORD)Ds4BuildOutputUsbAudio(buf, small, large, rgb[0], rgb[1], rgb[2], armAudio, route, volHp, volSp);
     } else {
         len = (DWORD)Ds4BuildOutputUsb(buf, small, large, rgb[0], rgb[1], rgb[2], 0, 0);
     }
+
+    // USB-аудио: маршрут E0 пишем feature-отчётом после отчёта с вибрацией (как в PadForge #546).
+    // Первую запись делаем сразу при включении звука, повторы — раз в секунду в течение 5 с;
+    // устройство не трогаем, если мы его не настраивали и звук не включён.
+    bool routeAttempt = false;
+    if (e0Capable && (armAudio || w->outputRoute != 0xFF)) {
+        if (route != w->routeWindowFor) {
+            w->routeWindowFor = route;
+            w->routeFirstMs = nowMs;
+            w->routeLastMs = 0;
+            w->routeGaveUp = false;
+        }
+        if (route != w->outputRoute && !w->routeGaveUp) {
+            if (nowMs - w->routeFirstMs > 5000) {
+                w->routeGaveUp = true;
+                Log(L"USB-аудио: маршрут E0=%u не записался за 5 с", (unsigned)route);
+            } else if (w->routeLastMs == 0 || nowMs - w->routeLastMs >= 1000) {
+                routeAttempt = true;
+                w->routeLastMs = nowMs;
+                force = true;  // гарантированно дойти до записи
+            }
+        }
+    }
+
     // Не чаще ~40 раз в секунду: геймпад не любит шквал выходных отчётов.
     if (!force && w->outInit && nowMs - w->lastOutputMs < 25) return;
-    if (!force && w->outInit && len == w->lastOutLen && memcmp(buf, w->lastOut, len) == 0) return;
+    if (!force && w->outInit && len == w->lastOutLen && memcmp(buf, w->lastOut, len) == 0 && !routeAttempt) return;
     if (pad.WriteOutput(buf, len)) {
         memcpy(w->lastOut, buf, len);
         w->lastOutLen = len;
         w->lastOutputMs = nowMs;
         w->outInit = true;
+    }
+    if (routeAttempt) {
+        if (PadAudioWriteUsbRoute(pad, route)) {
+            Log(L"USB-аудио: маршрут E0 = %u", (unsigned)route);
+            w->outputRoute = route;
+        } else {
+            Log(L"USB-аудио: не удалось записать маршрут E0 = %u", (unsigned)route);
+        }
     }
 }
 
@@ -139,16 +201,24 @@ static void SetEmulating(PadWorker* w, PadManager* mgr, bool on) {
 
 static bool LoadCalibration(HidPad& pad, PadCalibration& cal) {
     uint8_t buf[64] = {};
-    if (pad.IsBluetooth()) {
+    if (pad.IsBluetooth() && !pad.Info().dongle) {
+        // Bluetooth: feature 0x05, 41 байт, порядок Plus/Minus как у BT, с CRC (0xA3).
         for (int tries = 0; tries < 5; ++tries) {
             memset(buf, 0, sizeof(buf));
             buf[0] = 0x05;
-            if (pad.GetFeature(buf, 41) && Ds4Parser::ParseCalibration(buf, 41, true, cal)) return true;
+            if (pad.GetFeature(buf, 41) && Ds4Parser::ParseCalibration(buf, 41, true, true, cal)) return true;
+        }
+    } else if (pad.Info().dongle) {
+        // Dongle: feature 0x02, 37 байт, порядок калибровки как у BT, но без CRC.
+        for (int tries = 0; tries < 5; ++tries) {
+            memset(buf, 0, sizeof(buf));
+            buf[0] = 0x02;
+            if (pad.GetFeature(buf, 37) && Ds4Parser::ParseCalibration(buf, 37, true, false, cal)) return true;
         }
     } else {
         memset(buf, 0, sizeof(buf));
         buf[0] = 0x02;
-        if (pad.GetFeature(buf, 37) && Ds4Parser::ParseCalibration(buf, 37, false, cal)) return true;
+        if (pad.GetFeature(buf, 37) && Ds4Parser::ParseCalibration(buf, 37, false, false, cal)) return true;
     }
     cal = Ds4Parser::DefaultCalibration();
     return false;
@@ -158,6 +228,7 @@ DWORD WINAPI PadManager::WorkerThread(LPVOID param) {
     PadWorker* w = (PadWorker*)param;
     PadManager* mgr = w->mgr;
     Settings s = mgr->GetSettings();
+    uint32_t settingsGen = mgr->SettingsGeneration();
     w->wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     w->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 
@@ -194,6 +265,7 @@ DWORD WINAPI PadManager::WorkerThread(LPVOID param) {
     if (mgr->NotifyHwnd()) PostMessageW(mgr->NotifyHwnd(), WM_APP_PADS, 0, 0);
 
     std::vector<uint8_t> inBuf(std::max<DWORD>(pad.InputReportLen(), 96) + 16);
+    const AudioLink audioLink = AudioLinkOf(w->info);
     bool haveState = false;
     PadState state;
     double lastActiveMs = NowMs();
@@ -253,9 +325,43 @@ DWORD WINAPI PadManager::WorkerThread(LPVOID param) {
             if (!haveState && firstReportMs == 0 && now - rateStart > 4000) break;
         }
 
-        if (mgr->TakeSettingsDirty()) {
+        // Настройки: у каждого воркера своя копия, обновляем при смене поколения.
+        uint32_t gen = mgr->SettingsGeneration();
+        if (gen != settingsGen) {
+            settingsGen = gen;
             s = mgr->GetSettings();
             w->outInit = false;
+        }
+
+        // Звук: старт/остановка BT-потока и USB-маршрута; неудачный старт повторяем раз в 5 с.
+        if (audioLink == AudioLink::Bluetooth) {
+            bool want = s.audioStream;
+            if (want && !w->btAudioActive) {
+                if (now - w->audioTryMs >= 5000) {
+                    w->audioTryMs = now;
+                    if (PadAudioSyncBt(pad, s)) {
+                        w->btAudioActive = true;
+                        w->outInit = false;  // отправить 0x11 с включённым трактом
+                        w->audioFailLogged = false;
+                    } else if (!w->audioFailLogged) {
+                        w->audioFailLogged = true;
+                        Log(L"Звук: не удалось запустить BT-поток (повтор каждые 5 с)");
+                    }
+                }
+            } else if (want) {
+                // Живое обновление цели (гнездо/динамик) при смене настройки.
+                PadAudioSyncBt(pad, s);
+            } else if (w->btAudioActive) {
+                PadAudioStopBt(pad);
+                w->btAudioActive = false;
+                w->outInit = false;  // отправить 0x11 с выключенным трактом
+            }
+        } else if (audioLink == AudioLink::UsbAudio) {
+            bool want = s.audioStream;
+            if (want != w->usbAudioActive) {
+                w->usbAudioActive = want;
+                w->outInit = false;  // маршрут E0 и громкости — сразу в следующем отчёте
+            }
         }
 
         if (!haveState) {
@@ -340,6 +446,13 @@ DWORD WINAPI PadManager::WorkerThread(LPVOID param) {
         }
     }
 
+    // Звук: остановить поток и снять тракт последним отчётом (audio=false, маршрут — гнездо).
+    PadAudioStopBt(pad);
+    bool audioWas = w->btAudioActive || w->usbAudioActive;
+    w->btAudioActive = false;
+    w->usbAudioActive = false;
+    if (audioWas) SendPadOutput(pad, w, s, 0, 0, NowMs(), true);
+
     w->touchMouse.Reset();
     SetEmulating(w, mgr, false);
     w->ready = false;
@@ -378,6 +491,7 @@ void PadManager::SetSettings(const Settings& s) {
     EnterCriticalSection(&cs_);
     settings_ = s;
     settingsDirty_ = true;
+    ++settingsGen_;
     LeaveCriticalSection(&cs_);
     SettingsSave(s);
     if (wake_) SetEvent(wake_);

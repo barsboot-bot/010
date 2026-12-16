@@ -25,13 +25,13 @@ cl /nologo /EHsc /O2 /W3 /std:c++17 /DUNICODE /D_UNICODE /utf-8 ^
    /I"src" /I"third_party\ViGEmClient\include" ^
    /Foobj\ ^
    src\config.cpp src\ds4.cpp src\hid.cpp src\mapping.cpp ^
-   src\vigem.cpp src\hidhide.cpp src\input.cpp src\mouse.cpp src\app.cpp ^
+   src\vigem.cpp src\hidhide.cpp src\input.cpp src\mouse.cpp src\audio.cpp src\app.cpp ^
    src\ui.cpp src\main.cpp ^
    third_party\ViGEmClient\src\ViGEmClient.cpp ^
    obj\app.res ^
    /Fe:"%OUT%" ^
    /link /SUBSYSTEM:WINDOWS /MANIFEST:NO ^
-   comctl32.lib comdlg32.lib ole32.lib oleaut32.lib uuid.lib shell32.lib shlwapi.lib advapi32.lib gdi32.lib user32.lib bthprops.lib hid.lib setupapi.lib || exit /b 1
+   comctl32.lib comdlg32.lib ole32.lib oleaut32.lib uuid.lib shell32.lib shlwapi.lib advapi32.lib gdi32.lib user32.lib bthprops.lib hid.lib setupapi.lib winmm.lib || exit /b 1
 echo.
 echo Built %OUT%
 exit /b 0
@@ -45,11 +45,11 @@ windres --input app.rc --output obj\app.res --output-format=coff || exit /b 1
 %CC% -O2 -std=c++17 -DUNICODE -D_UNICODE -static-libgcc -static-libstdc++ ^
    -Isrc -Ithird_party\ViGEmClient\include ^
    src\config.cpp src\ds4.cpp src\hid.cpp src\mapping.cpp ^
-   src\vigem.cpp src\hidhide.cpp src\input.cpp src\mouse.cpp src\app.cpp ^
+   src\vigem.cpp src\hidhide.cpp src\input.cpp src\mouse.cpp src\audio.cpp src\app.cpp ^
    src\ui.cpp src\main.cpp ^
    third_party\ViGEmClient\src\ViGEmClient.cpp ^
    obj\app.res ^
    -municode -mwindows -o "%OUT%" ^
-   -lcomctl32 -lcomdlg32 -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -ladvapi32 -lgdi32 -luser32 -lbthprops -lhid -lsetupapi || exit /b 1
+   -lcomctl32 -lcomdlg32 -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -ladvapi32 -lgdi32 -luser32 -lbthprops -lhid -lsetupapi -lwinmm || exit /b 1
 echo.
 echo Built %OUT%

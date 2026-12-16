@@ -26,7 +26,7 @@ printf '#include <setupapi.h>\n' > "$BUILD/shim/SetupAPI.h"
 
 RES="$BUILD/app.res"
 OBJS=""
-for src in config ds4 hid mapping vigem hidhide input mouse app ui main; do
+for src in config ds4 hid mapping vigem hidhide input mouse audio app ui main; do
     echo "  CXX  app/src/$src.cpp"
     "$ZIG" c++ -target x86_64-windows-gnu -O2 -std=c++17 -DUNICODE -D_UNICODE \
         -Iapp/src -Iapp/third_party/ViGEmClient/include \
@@ -48,6 +48,6 @@ echo "  LINK $OUT"
 "$ZIG" c++ -target x86_64-windows-gnu -O2 -municode -Wl,--subsystem,windows \
     -o "$OUT" $OBJS "$RES" \
     -lcomctl32 -lcomdlg32 -lole32 -loleaut32 -luuid -lshell32 -lshlwapi -ladvapi32 \
-    -lgdi32 -luser32 -lbthprops -lhid -lsetupapi
+    -lgdi32 -luser32 -lbthprops -lhid -lsetupapi -lwinmm
 
 echo "Built $OUT ($(wc -c < "$OUT") bytes)"

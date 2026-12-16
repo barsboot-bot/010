@@ -31,14 +31,15 @@ sh scripts/build-zig.sh /path/to/zig dist/ds4hub.exe   # Linux/macOS → PE64
 `app\build.bat` компилирует:
 
 - `app/src/*.cpp`: `config`, `ds4`, `hid`, `mapping`, `vigem`, `hidhide`, `input`, `mouse`,
-  `app`, `ui`, `main` (11 модулей);
+  `audio`, `app`, `ui`, `main` (12 модулей);
 - `app/third_party/ViGEmClient/src/ViGEmClient.cpp` (с `-Iapp/third_party/ViGEmClient/include`);
 - `app/app.rc` (`rc.exe` → `.res`): значок `ds4hub.ico`, манифест `app.manifest`,
   VERSIONINFO 1.0.0.0.
 
 и линкует GUI-приложение (`/SUBSYSTEM:WINDOWS`, `/MANIFEST:NO` — манифест уже внутри `.res`)
 с библиотеками: `comctl32 comdlg32 ole32 oleaut32 uuid shell32 shlwapi advapi32 gdi32 user32
-bthprops hid setupapi`.
+bthprops hid setupapi winmm` (`winmm` — `timeBeginPeriod` для потока захвата звука;
+WASAPI — через `ole32`).
 
 ## Что проверять в готовом exe
 
@@ -49,7 +50,9 @@ bthprops hid setupapi`.
 - Запуск: появляется окно «DS4 Hub — геймпады DualShock 4», в трее значок. Без геймпада
   вкладка показывает «Геймпад DualShock 4 не подключён», статус — «ViGEmBus: не найден»
   (если драйвер не установлен) и «Геймпады DualShock 4 не найдены».
-- `ds4hub.log` рядом с exe: строки о найденных геймпадах, ошибках ViGEm/HidHide.
+- `ds4hub.log` рядом с exe: строки о найденных геймпадах, ошибках ViGEm/HidHide; при
+  включённом звуке — «Звук: захват системного звука запущен…», «Звук: BT-поток запущен → …»,
+  «USB-аудио: маршрут E0 = …».
 - `ds4hub.exe /exit` закрывает работающую копию (используется установщиком и деинсталлятором).
 
 ## Проверка кросс-сборки (Linux)

@@ -58,6 +58,42 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## DS4-Sound-Link (SBC-кодировальщик и протокол звука, портировано)
+
+`app/src/audio.cpp` содержит SBC-кодировальщик (`SbcEncoder`), портированный из
+[abh1shekbana/DS4-Sound-Link](https://github.com/abh1shekbana/DS4-Sound-Link) (файлы
+`src/ControllerAudioSwitcher.Core/Codec/DualShock4SbcEncoder.cs`, `SbcEncoderTables.cs`,
+`SbcBitStream.cs`), а также раскладку и константы звукового потока Bluetooth
+(отчёт 0x17, `DualShock4BluetoothAudioProtocol.cs`) и мягкий лимитер ресамплера
+(`AudioResampler.cs`). Портировано на C++ с изменениями (структура кода, имена,
+комментарии, интеграция с потоками приложения); алгоритм, таблицы и численные константы
+сохранены. Сборка `Ds4BuildAudioStreamBt` в `app/src/ds4.cpp` повторяет их раскладку
+отчёта 0x17.
+
+```
+MIT License
+
+Copyright (c) 2026 ControllerAudioSwitcher Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## ViGEmBus и HidHide (в установщике)
 
 Установщик `DS4Hub-Setup-*.exe` (собирается из `setup/installer.iss` командой
@@ -138,8 +174,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   тайминги отчётов и автоотключение Bluetooth по простою, формат калибровки датчиков.
   Код DS4Windows в DS4 Hub не копировался.
 - [DS4-Native](https://github.com/toasty-wheeler/ds4-native) (лицензия в репозитории не указана) —
-  общая схема приложения-трея (менеджер геймпадов + потоки чтения/записи + HidHide + ViGEm).
-  Код не копировался.
+  общая схема приложения-трея (менеджер геймпадов + потоки чтения/записи + HidHide + ViGEm)
+  и структура звукового конвейера (отставание буфера захвата, темп 16 мс, кадры тишины при
+  просадке) — использованы как справочник; собственный код не копировался, алгоритм SBC
+  взят из лицензированного DS4-Sound-Link (см. выше).
 - [HidHide](https://github.com/nefarius/HidHide) — протокол управляющего устройства
   `\\.\HidHide` (IOCTL белого/чёрного списков и активности) по исходникам драйвера.
 - Спецификация HID DualShock 4 (SONY, `hid-playstation.c` в ядре Linux, SDL2 `SDL_ps4.c`) —

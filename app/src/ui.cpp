@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "audio.h"
 #include "mapping.h"
 #include "hidhide.h"
 #include <cwchar>
@@ -46,6 +47,11 @@ enum {
     // Прочее
     IDC_CHK_STARTMIN,
     IDC_CHK_LIGHTOFF,
+    // Звук
+    IDC_CHK_AUDIO,
+    IDC_CMB_ROUTE,
+    IDC_SLD_HPVOL,
+    IDC_SLD_SPVOL,
     // Меню трея
     ID_TRAY_OPEN = 400,
     ID_TRAY_EMULATE,
@@ -94,6 +100,8 @@ static const SliderInfo kSliders[] = {
     {IDC_SLD_GDZ, &Settings::gyroDeadzone, 0, 100, U16("Мёртвая зона гироскопа"), U16("°/с")},
     {IDC_SLD_MSENS, &Settings::mouseSensitivity, 10, 500, U16("Чувствительность стика-мыши"), L"%"},
     {IDC_SLD_MDZ, &Settings::mouseDeadzone, 0, 90, U16("Мёртвая зона стика-мыши"), L"%" },
+    {IDC_SLD_HPVOL, &Settings::audioHeadphoneVolume, 0, 100, U16("Громкость гарнитуры"), L"%"},
+    {IDC_SLD_SPVOL, &Settings::audioSpeakerVolume, 0, 100, U16("Громкость динамика геймпада"), L"%"},
 };
 static const size_t kSliderCount = sizeof(kSliders) / sizeof(kSliders[0]);
 
@@ -118,10 +126,11 @@ static const CheckInfo kChecks[] = {
     {IDC_CHK_MINVY, &Settings::mouseInvertY, U16("Инверсия Y")},
     {IDC_CHK_STARTMIN, &Settings::startMinimized, U16("Запускать свёрнутым в трей")},
     {IDC_CHK_LIGHTOFF, &Settings::lightOffWhenNotEmulating, U16("Гасить подсветку без эмуляции")},
+    {IDC_CHK_AUDIO, &Settings::audioStream, U16("Передавать системный звук на геймпад")},
 };
 static const size_t kCheckCount = sizeof(kChecks) / sizeof(kChecks[0]);
 
-static std::vector<HWND> g_tab0Controls, g_tab1Controls;
+static std::vector<HWND> g_tab0Controls, g_tab1Controls, g_tab2Controls;
 
 static HWND Ctl(int id) { return GetDlgItem(g_hwnd, id); }
 
@@ -163,6 +172,7 @@ static void LoadControlsFromSettings() {
     }
     int lightIdx = ClampI(g_set.lightMode, 0, kLightCount - 1);
     SendDlgItemMessageW(g_hwnd, IDC_CMB_LIGHT, CB_SETCURSEL, lightIdx, 0);
+    SendDlgItemMessageW(g_hwnd, IDC_CMB_ROUTE, CB_SETCURSEL, ClampI(g_set.audioRoute, kAudioRouteJack, kAudioRouteSpeaker), 0);
     UpdateSwatch();
 }
 
@@ -175,6 +185,7 @@ static void ShowTab(int tab) {
     g_tab = tab;
     for (HWND h : g_tab0Controls) ShowWindow(h, tab == 0 ? SW_SHOW : SW_HIDE);
     for (HWND h : g_tab1Controls) ShowWindow(h, tab == 1 ? SW_SHOW : SW_HIDE);
+    for (HWND h : g_tab2Controls) ShowWindow(h, tab == 2 ? SW_SHOW : SW_HIDE);
     InvalidateRect(g_hwnd, nullptr, TRUE);
 }
 
@@ -397,6 +408,16 @@ static std::wstring BuildStatusText() {
         }
     }
     if (sn.state.touchButton) t += U16("Нажатие тачпада\n");
+    if (g_set.audioStream) {
+        AudioLink link = AudioLinkOf(sn.info);
+        if (link == AudioLink::Bluetooth)
+            t += Format(U16("Звук: BT-поток → %s\n"),
+                        g_set.audioRoute == kAudioRouteSpeaker ? U16("динамик геймпада") : U16("гнездо наушников"));
+        else if (link == AudioLink::UsbAudio)
+            t += U16("Звук: USB — маршрут E0, воспроизведение на геймпаде\n");
+        else
+            t += U16("Звук: это устройство не поддерживает передачу звука (USB v1)\n");
+    }
     return t;
 }
 
@@ -485,21 +506,22 @@ static HWND MakeCtl(const wchar_t* cls, const wchar_t* text, DWORD style, DWORD 
         SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE);
         if (tab == 0) g_tab0Controls.push_back(c);
         else if (tab == 1) g_tab1Controls.push_back(c);
+        else if (tab == 2) g_tab2Controls.push_back(c);
     }
     return c;
 }
 
-static void AddGroup(int x, int y, int w, int h, const wchar_t* title) {
-    MakeCtl(L"BUTTON", title, BS_GROUPBOX, 0, 0, x, y, w, h, 1);
+static void AddGroup(int x, int y, int w, int h, const wchar_t* title, int tab = 1) {
+    MakeCtl(L"BUTTON", title, BS_GROUPBOX, 0, 0, x, y, w, h, tab);
 }
 
-static void AddCheck(int id, int x, int y, int w, const wchar_t* text) {
-    MakeCtl(L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, 0, id, x, y, w, 22, 1);
+static void AddCheck(int id, int x, int y, int w, const wchar_t* text, int tab = 1) {
+    MakeCtl(L"BUTTON", text, BS_AUTOCHECKBOX | WS_TABSTOP, 0, id, x, y, w, 22, tab);
 }
 
-static void AddSlider(const SliderInfo& si, int x, int y, int w) {
-    MakeCtl(L"STATIC", L"", SS_LEFT, 0, si.id + 10000, x, y, w, 18, 1);
-    MakeCtl(L"msctls_trackbar32", L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, si.id, x, y + 18, w, 26, 1);
+static void AddSlider(const SliderInfo& si, int x, int y, int w, int tab = 1) {
+    MakeCtl(L"STATIC", L"", SS_LEFT, 0, si.id + 10000, x, y, w, 18, tab);
+    MakeCtl(L"msctls_trackbar32", L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 0, si.id, x, y + 18, w, 26, tab);
 }
 
 static void CreateControls() {
@@ -513,6 +535,8 @@ static void CreateControls() {
     SendMessageW(tabs, TCM_INSERTITEMW, 0, (LPARAM)&ti);
     ti.pszText = (LPWSTR)U16("Настройки");
     SendMessageW(tabs, TCM_INSERTITEMW, 1, (LPARAM)&ti);
+    ti.pszText = (LPWSTR)U16("Звук");
+    SendMessageW(tabs, TCM_INSERTITEMW, 2, (LPARAM)&ti);
     // Фиксированная ширина вкладок, чтобы не растягивались на всю ширину.
     SendMessageW(tabs, TCM_SETITEMSIZE, 0, MAKELPARAM(130, 26));
 
@@ -567,6 +591,33 @@ static void CreateControls() {
     AddCheck(IDC_CHK_MINVY, 600, 450, 120, U16("Инверсия Y"));
     AddSlider(kSliders[8], 400, 478, 326);
     AddSlider(kSliders[9], 400, 526, 326);
+
+    // --- Вкладка «Звук» ---
+    AddGroup(22, 46, 350, 250, U16("Передача звука на геймпад"), 2);
+    AddCheck(IDC_CHK_AUDIO, 34, 68, 330, U16("Включить звук на геймпаде"), 2);
+    MakeCtl(L"STATIC", U16("Вывод:"), SS_LEFT, 0, 0, 34, 96, 70, 20, 2);
+    HWND route = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, IDC_CMB_ROUTE, 108, 92, 230, 200, 2);
+    SendMessageW(route, CB_ADDSTRING, 0, (LPARAM)U16("Гнездо наушников 3.5 мм"));
+    SendMessageW(route, CB_ADDSTRING, 0, (LPARAM)U16("Динамик геймпада"));
+    AddSlider(kSliders[10], 34, 126, 326, 2);
+    AddSlider(kSliders[11], 34, 174, 326, 2);
+    MakeCtl(L"STATIC", U16("Громкость применяется к геймпаду сразу, Windows-громкость остаётся как есть."),
+           SS_LEFT, 0, 0, 34, 226, 326, 56, 2);
+
+    AddGroup(388, 46, 350, 400, U16("Как это работает"), 2);
+    MakeCtl(L"STATIC",
+            U16("Bluetooth:\n"
+                "Windows-звук захватывается (WASAPI loopback), кодируется в SBC и посылается "
+                "на геймпад отчётом 0x17 каждые 16 мс — работает и гнездо 3.5 мм, и динамик.\n"
+                "\n"
+                "USB v2 и Sony Wireless Adapter:\n"
+                "звук идёт по самому USB (Windows воспроизводит его на геймпаде); здесь "
+                "выставляется маршрут E0 (гнездо/динамик) и громкость.\n"
+                "\n"
+                "Основное устройство вывода Windows (динамики/наушники) — то, что будет "
+                "слышно на геймпаде. На USB v1 (05C4 по проводу) передача звука не "
+                "поддерживается."),
+            SS_LEFT, 0, 0, 400, 70, 326, 366, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -636,6 +687,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (id == IDC_CMB_LIGHT && code == CBN_SELCHANGE) {
                 g_set.lightMode = (int)SendDlgItemMessageW(hwnd, IDC_CMB_LIGHT, CB_GETCURSEL, 0, 0);
+                ApplySettingsChange();
+                return 0;
+            }
+            if (id == IDC_CMB_ROUTE && code == CBN_SELCHANGE) {
+                g_set.audioRoute = ClampI((int)SendDlgItemMessageW(hwnd, IDC_CMB_ROUTE, CB_GETCURSEL, 0, 0),
+                                          kAudioRouteJack, kAudioRouteSpeaker);
                 ApplySettingsChange();
                 return 0;
             }

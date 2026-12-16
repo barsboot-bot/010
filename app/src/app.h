@@ -51,17 +51,18 @@ public:
     void DisconnectBluetooth(const std::wstring& idOrMac);
 
     // Уведомить рабочие потоки, что настройки изменились.
-    void SettingsChanged() { settingsDirty_ = true; }
+    void SettingsChanged() {
+        settingsDirty_ = true;
+        ++settingsGen_;
+    }
 
     // Для рабочих потоков.
     ViGEmBus& Vigem() { return vigem_; }
     HWND NotifyHwnd() const { return notify_; }
     bool Stopping() const { return stop_; }
-    bool TakeSettingsDirty() {
-        if (!settingsDirty_) return false;
-        settingsDirty_ = false;
-        return true;
-    }
+    // Поколение настроек: воркер сравнивает со своим и перечитывает копию при расхождении
+    // (флаг «грязи» один на всех — он бы «съедался» первым воркером).
+    uint32_t SettingsGeneration() const { return settingsGen_; }
 
 private:
     static DWORD WINAPI ManagerThread(LPVOID param);
@@ -77,6 +78,7 @@ private:
     volatile bool stop_ = false;
     Settings settings_;
     volatile bool settingsDirty_ = false;
+    volatile uint32_t settingsGen_ = 1;
 
     ViGEmBus vigem_;
     volatile bool vigemReady_ = false;

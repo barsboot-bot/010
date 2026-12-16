@@ -54,7 +54,16 @@ struct Settings {
     bool startMinimized = false;
     bool lowBatteryFlash = true;
     bool lightOffWhenNotEmulating = false;
+
+    // Звук: передача системного аудио на геймпад (динамик / наушники).
+    bool audioStream = false;          // включить звук на геймпаде
+    int audioRoute = 0;                // kAudioRouteJack или kAudioRouteSpeaker
+    int audioHeadphoneVolume = 60;     // % громкости гарнитуры (0..100)
+    int audioSpeakerVolume = 60;       // % громкости динамика геймпада (0..100)
 };
+
+// Куда выводить звук на геймпаде (аудио-настройки).
+enum { kAudioRouteJack = 0, kAudioRouteSpeaker = 1 };
 
 // Имя приложения для ключа реестра настроек.
 #define REG_APP_KEY L"Software\\DS4 Hub"
