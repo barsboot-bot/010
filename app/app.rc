@@ -1,0 +1,38 @@
+#include <windows.h>
+
+// Значок приложения (ID 1 — используется LoadIconW(inst, MAKEINTRESOURCEW(1))).
+1 ICON "ds4hub.ico"
+
+// Манифест (Common Controls 6, DPI PerMonitorV2, asInvoker).
+1 24 "app.manifest"
+
+// Сведения о версии.
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041904b0"
+        BEGIN
+            VALUE "CompanyName", "DS4 Hub"
+            VALUE "FileDescription", "DS4 Hub — DualShock 4 на Windows без DS4Windows"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "ds4hub"
+            VALUE "LegalCopyright", "© 2026 DS4 Hub contributors. Сторонние компоненты: см. THIRD_PARTY_NOTICES.md"
+            VALUE "OriginalFilename", "ds4hub.exe"
+            VALUE "ProductName", "DS4 Hub"
+            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "Comments", "Собирается из исходников (C++17, MIT). Виртуальный геймпад: ViGEmClient (BSD-3-Clause)."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x419, 1200
+    END
+END

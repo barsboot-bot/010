@@ -1,0 +1,9 @@
+# build outputs
+*.exe
+*.pdb
+*.res
+*.o
+*.obj
+app/obj/
+dist/
+setup/redist/
