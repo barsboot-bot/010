@@ -31,3 +31,11 @@ bool PadAudioSyncBt(HidPad& pad, const Settings& s);
 
 // Остановить BT-поток геймпада (идемпотентно) — вызывается при отключении и перед выходом.
 void PadAudioStopBt(HidPad& pad);
+
+// «Процессный» захват: имя .exe (например «cs2.exe»), пусто = весь системный звук.
+// На геймпад пойдёт звук только этого процесса и его дочерних (Windows 10 20348+ /
+// Windows 11); остальные приложения на геймпаде не слышны. Работает для BT-потока.
+void SetCaptureProcess(const std::wstring& name);
+
+// Все запущенные имена .exe (без путей), без дублей, отсортированы — для списка в настройках.
+void EnumProcessNames(std::vector<std::wstring>& out);

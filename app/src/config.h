@@ -60,6 +60,7 @@ struct Settings {
     int audioRoute = 0;                // kAudioRouteJack или kAudioRouteSpeaker
     int audioHeadphoneVolume = 60;     // % громкости гарнитуры (0..100)
     int audioSpeakerVolume = 60;       // % громкости динамика геймпада (0..100)
+    std::wstring audioProcess;         // захватывать звук только этого .exe; пусто = весь системный
 };
 
 // Куда выводить звук на геймпаде (аудио-настройки).

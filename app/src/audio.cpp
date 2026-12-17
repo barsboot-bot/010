@@ -19,7 +19,9 @@
 #include <audioclient.h>
 #include <audiosessiontypes.h>
 #include <mmreg.h>
+#include <propidl.h>
 #include <timeapi.h>
+#include <tlhelp32.h>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -320,53 +322,257 @@ void ConvertFrame(const BYTE* data, UINT32 f, int channels, int bits, bool isFlo
     }
 }
 
+// ---------------------------------------------------------------------------
+// Процессный захват (Windows 10 build 20348+ / Windows 11):
+// ActivateAudioInterfaceAsync с VAD\Process_Loopback — в захват попадает звук
+// только указанного процесса и его дочерних. Заголовки mingw (zig) не содержат
+// этих деклараций, поэтому интерфейсы и структура объявлены вручную — ABI
+// совпадает с SDK; сама функция грузится из mmdevapi.dll.
+
+namespace proc {
+
+std::mutex mx;
+std::wstring name;  // целевой .exe; пусто = весь системный звук
+
+struct ActivateOp {  // IActivateAudioInterfaceAsyncOperation (IID 72A22D78-…)
+    virtual HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) = 0;
+    virtual ULONG STDMETHODCALLTYPE AddRef() = 0;
+    virtual ULONG STDMETHODCALLTYPE Release() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetActivateResult(HRESULT* activateResult, IUnknown** activatedInterface) = 0;
+};
+
+// IID_IActivateAudioInterfaceCompletionHandler = 41D949AB-…, IAgileObject = 94EA2B94-….
+static const GUID kIidCompletionHandler = {0x41d949ab, 0x9862, 0x444a, {0x80, 0xf6, 0xc2, 0x61, 0x33, 0x4d, 0xa5, 0xeb}};
+static const GUID kIidAgileObject = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x62, 0xca, 0x85, 0x0a, 0x26}};
+
+class ActivateHandler {  // IActivateAudioInterfaceCompletionHandler + IAgileObject
+public:
+    explicit ActivateHandler(HANDLE evt) : evt_(evt) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) {
+        if (!ppv) return E_POINTER;
+        if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, kIidCompletionHandler) ||
+            IsEqualGUID(riid, kIidAgileObject)) {
+            *ppv = this;
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() { return (ULONG)InterlockedIncrement(&ref_); }
+    ULONG STDMETHODCALLTYPE Release() {
+        ULONG r = (ULONG)InterlockedDecrement(&ref_);
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE ActivateCompleted(void* op) {
+        HRESULT act = E_UNEXPECTED;
+        IUnknown* unk = nullptr;
+        HRESULT hr = op ? reinterpret_cast<ActivateOp*>(op)->GetActivateResult(&act, &unk) : E_POINTER;
+        if (SUCCEEDED(hr) && SUCCEEDED(act) && unk) {
+            hr = unk->QueryInterface(IID_IAudioClient, (void**)&client_);
+            unk->Release();
+        } else if (FAILED(act)) {
+            hr = act;
+        }
+        hr_ = hr;
+        SetEvent(evt_);
+        return S_OK;
+    }
+
+    HRESULT hr_ = E_FAIL;
+    IAudioClient* client_ = nullptr;
+
+private:
+    HANDLE evt_;
+    LONG ref_ = 1;
+};
+
+typedef HRESULT(WINAPI* FnActivateAsync)(LPCWSTR, REFIID, PROPVARIANT*, void*, ActivateOp**);
+
+FnActivateAsync GetActivateFn() {
+    static FnActivateAsync fn = []() -> FnActivateAsync {
+        HMODULE m = LoadLibraryW(L"mmdevapi.dll");
+        return m ? reinterpret_cast<FnActivateAsync>(GetProcAddress(m, "ActivateAudioInterfaceAsync")) : nullptr;
+    }();
+    return fn;
+}
+
+DWORD ResolvePid(const std::wstring& exe) {
+    if (exe.empty()) return 0;
+    DWORD pid = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, exe.c_str()) == 0) {
+                pid = pe.th32ProcessID;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return pid;
+}
+
+std::wstring TargetName() {
+    std::lock_guard<std::mutex> lk(mx);
+    return name;
+}
+
+IAudioClient* ActivateProcess(DWORD pid) {
+    FnActivateAsync fn = GetActivateFn();
+    if (!fn) return nullptr;
+    // AUDIOCLIENT_ACTIVATION_PARAMS: type=1 (PROCESS_LOOPBACK), pid, mode=0 (INCLUDE tree).
+    struct {
+        DWORD type, targetPid, mode;
+    } ap = {1, pid, 0};
+    PROPVARIANT pv = {};
+    pv.vt = VT_BLOB;
+    pv.blob.cbSize = sizeof(ap);
+    pv.blob.pBlobData = (BYTE*)&ap;
+    HANDLE evt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!evt) return nullptr;
+    ActivateHandler* h = new ActivateHandler(evt);
+    ActivateOp* op = nullptr;
+    HRESULT hr = fn(L"VAD\\Process_Loopback", IID_IAudioClient, &pv, h, &op);
+    IAudioClient* client = nullptr;
+    if (SUCCEEDED(hr)) {
+        if (WaitForSingleObject(evt, 5000) != WAIT_OBJECT_0) {
+            // Системная сторона не отвечает: утекающие handler/событие безопаснее,
+            // чем закрывать ресурсы под потоком, который может их ещё позвать.
+            Log(L"Звук: активация процесса зависла на 5 с (PID %u)", (unsigned)pid);
+            if (op) op->Release();
+            return nullptr;
+        }
+        if (SUCCEEDED(h->hr_) && h->client_) {
+            client = h->client_;
+            h->client_ = nullptr;
+        } else {
+            Log(L"Звук: процессный захват отклонён (0x%08X)", (unsigned)h->hr_);
+        }
+    } else {
+        Log(L"Звук: ActivateAudioInterfaceAsync недоступен (0x%08X)", (unsigned)hr);
+    }
+    if (op) op->Release();
+    h->Release();
+    CloseHandle(evt);
+    return client;
+}
+
+}  // namespace proc
+
 DWORD WINAPI CaptureThread(LPVOID) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     timeBeginPeriod(1);  // Sleep(5) реально 5 мс, а не тик 15.6 мс
-    int lastState = -1;  // -1 неизвестно, 0 нет устройства, 1 работает, 2 формат не поддерживается
+    int lastState = -1;  // -1 неизвестно, 0 нет устройства, 1 работает, 2 формат, 3 ждём процесс, 4 отказ процесса
     while (!g_capStop.load()) {
+        // Цель захвата: имя процесса из настроек (пусто = системный звук).
+        std::wstring target = proc::TargetName();
+        bool processMode = !target.empty();
+        DWORD targetPid = 0;
+        if (processMode) {
+            targetPid = proc::ResolvePid(target);
+            if (targetPid == 0) {
+                if (lastState != 3) {
+                    lastState = 3;
+                    Log(L"Звук: процесс «%s» не запущен — на геймпаде тишина", target.c_str());
+                }
+                for (int i = 0; i < 10 && !g_capStop.load(); ++i) Sleep(50);
+                continue;
+            }
+        }
+
         IMMDeviceEnumerator* en = nullptr;
         IMMDevice* dev = nullptr;
         IAudioClient* client = nullptr;
         IAudioCaptureClient* capture = nullptr;
+        WAVEFORMATEX* mixFmt = nullptr;
+        WAVEFORMATEX procFmt = {};
         WAVEFORMATEX* fmt = nullptr;
-        HRESULT hr = CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, IID_IMMDeviceEnumerator, (void**)&en);
-        if (SUCCEEDED(hr)) hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
-        if (SUCCEEDED(hr)) hr = dev->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr, (void**)&client);
-        if (SUCCEEDED(hr)) hr = client->GetMixFormat(&fmt);
-        bool isFloat = false;
-        int bits = 0, channels = 0;
-        if (SUCCEEDED(hr)) {
-            isFloat = fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
-            if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
-                isFloat = ((const WAVEFORMATEXTENSIBLE*)fmt)->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT;
-            bits = fmt->wBitsPerSample;
-            channels = fmt->nChannels;
-            if (channels < 1) hr = E_NOTIMPL;
-            else if (isFloat && bits != 32) hr = E_NOTIMPL;
-            else if (!isFloat && bits != 16 && bits != 32) hr = E_NOTIMPL;
+        HRESULT hr = S_OK;
+
+        if (processMode) {
+            client = proc::ActivateProcess(targetPid);
+            if (!client) {
+                // API недоступен или отказ (старая Windows, повышенные права игры):
+                // не молчим — берём весь системный звук, как раньше.
+                processMode = false;
+                target.clear();
+                targetPid = 0;
+                if (lastState != 4) {
+                    lastState = 4;
+                    Log(L"Звук: процессный захват недоступен — берём весь системный звук");
+                }
+            }
         }
-        // Loopback: слушаем, что играет Windows (устройство вывода по умолчанию).
-        if (SUCCEEDED(hr)) hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 200000, 0, fmt, nullptr);
+
+        if (processMode) {
+            // Фиксированный формат (GetMixFormat на process-loopback не поддерживается).
+            procFmt.wFormatTag = WAVE_FORMAT_PCM;
+            procFmt.nChannels = 2;
+            procFmt.nSamplesPerSec = 44100;
+            procFmt.wBitsPerSample = 16;
+            procFmt.nBlockAlign = 4;
+            procFmt.nAvgBytesPerSec = 44100 * 4;
+            fmt = &procFmt;
+            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                                        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                    200000, 0, &procFmt, nullptr);
+        } else {
+            hr = CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, IID_IMMDeviceEnumerator, (void**)&en);
+            if (SUCCEEDED(hr)) hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
+            if (SUCCEEDED(hr)) hr = dev->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr, (void**)&client);
+            if (SUCCEEDED(hr)) hr = client->GetMixFormat(&mixFmt);
+            bool isFloat = false;
+            int bits = 0, channels = 0;
+            if (SUCCEEDED(hr)) {
+                isFloat = mixFmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+                if (mixFmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+                    isFloat = ((const WAVEFORMATEXTENSIBLE*)mixFmt)->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT;
+                bits = mixFmt->wBitsPerSample;
+                channels = mixFmt->nChannels;
+                if (channels < 1) hr = E_NOTIMPL;
+                else if (isFloat && bits != 32) hr = E_NOTIMPL;
+                else if (!isFloat && bits != 16 && bits != 32) hr = E_NOTIMPL;
+            }
+            // Loopback: слушаем, что играет Windows (устройство вывода по умолчанию).
+            if (SUCCEEDED(hr)) hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 200000, 0, mixFmt, nullptr);
+            fmt = mixFmt;
+        }
+        bool isFloat = fmt && (fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
+                               (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+                                ((const WAVEFORMATEXTENSIBLE*)fmt)->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT));
+        int bits = fmt ? fmt->wBitsPerSample : 0;
+        int channels = fmt ? fmt->nChannels : 0;
+
         if (SUCCEEDED(hr)) hr = client->GetService(IID_IAudioCaptureClient, (void**)&capture);
         if (SUCCEEDED(hr)) hr = client->Start();
 
         if (FAILED(hr)) {
-            int st = (hr == E_NOTIMPL) ? 2 : 0;
+            int st = processMode ? 4 : (hr == E_NOTIMPL ? 2 : 0);
             if (st != lastState) {
                 lastState = st;
-                if (st == 2) Log(L"Звук: формат устройства вывода не поддерживается (0x%08X)", (unsigned)hr);
+                if (st == 4) Log(L"Звук: не удалось открыть процессный захват (0x%08X)", (unsigned)hr);
+                else if (st == 2) Log(L"Звук: формат устройства вывода не поддерживается (0x%08X)", (unsigned)hr);
                 else Log(L"Звук: устройство вывода не найдено, повтор через 2 с (0x%08X)", (unsigned)hr);
             }
         } else {
-            if (lastState != 1) {
+            if (processMode) {
+                lastState = 1;
+                Log(L"Звук: захват процесса %s (PID %u)", target.c_str(), (unsigned)targetPid);
+            } else if (lastState != 1) {
                 lastState = 1;
                 Log(L"Звук: захват системного звука запущен (%d Гц, %d каналов)", fmt->nSamplesPerSec, channels);
             }
             double step = (double)fmt->nSamplesPerSec / kRate, t = 0;
             float prev[2] = {}, cur[2] = {};
             ULONGLONG checked = GetTickCount64();
-            std::wstring defaultId = DefaultEndpointId(en);
+            std::wstring defaultId = processMode ? std::wstring() : DefaultEndpointId(en);
             while (!g_capStop.load()) {
                 Sleep(5);
                 UINT32 packet = 0;
@@ -404,20 +610,30 @@ DWORD WINAPI CaptureThread(LPVOID) {
                     if (FAILED(capture->GetNextPacketSize(&packet))) packet = 0;
                 }
                 g_written.store(w, std::memory_order_release);
-                // Раз в 2 с проверяем, не сменилось ли устройство вывода по умолчанию.
+                // Раз в 2 с: смена устройства вывода (системный режим) или смена цели-процесса.
                 if (GetTickCount64() - checked > 2000) {
                     checked = GetTickCount64();
-                    std::wstring id = DefaultEndpointId(en);
-                    if (!id.empty() && id != defaultId) {
-                        Log(L"Звук: устройство вывода сменилось, переоткрываем");
-                        break;
+                    std::wstring nowTarget = proc::TargetName();
+                    if (processMode) {
+                        DWORD nowPid = nowTarget.empty() ? 0 : proc::ResolvePid(nowTarget);
+                        if (nowTarget != target || nowPid != targetPid) {
+                            Log(L"Звук: цель захвата изменилась — переоткрываем");
+                            break;
+                        }
+                    } else {
+                        if (!nowTarget.empty()) break;  // включили процессный режим
+                        std::wstring id = DefaultEndpointId(en);
+                        if (!id.empty() && id != defaultId) {
+                            Log(L"Звук: устройство вывода сменилось, переоткрываем");
+                            break;
+                        }
                     }
                 }
             }
             client->Stop();
         }
 
-        if (fmt) CoTaskMemFree(fmt);
+        if (mixFmt) CoTaskMemFree(mixFmt);
         if (capture) capture->Release();
         if (client) client->Release();
         if (dev) dev->Release();
@@ -595,6 +811,29 @@ std::map<HidPad*, std::unique_ptr<BtAudioSession>> g_btSessions;
 
 // ---------------------------------------------------------------------------
 
+void SetCaptureProcess(const std::wstring& name) {
+    std::lock_guard<std::mutex> lk(proc::mx);
+    if (proc::name != name) proc::name = name;
+}
+
+void EnumProcessNames(std::vector<std::wstring>& out) {
+    out.clear();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            std::wstring n = pe.szExeFile;
+            if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    std::sort(out.begin(), out.end(), [](const std::wstring& a, const std::wstring& b) {
+        return _wcsicmp(a.c_str(), b.c_str()) < 0;
+    });
+}
+
 AudioLink AudioLinkOf(const PadInfo& info) {
     // Dongle: отчёты в стиле BT, но звук приходит по USB (UAC) + маршрут E0 — как у USB v2.
     if (info.dongle) return AudioLink::UsbAudio;
@@ -622,6 +861,7 @@ bool PadAudioWriteUsbRoute(HidPad& pad, uint8_t route) {
 }
 
 bool PadAudioSyncBt(HidPad& pad, const Settings& s) {
+    SetCaptureProcess(s.audioProcess);  // цель захвата синхронизируем при каждом обновлении настроек
     const bool wantSpeaker = s.audioRoute == kAudioRouteSpeaker;
     std::lock_guard<std::mutex> lk(g_btMx);
     auto it = g_btSessions.find(&pad);

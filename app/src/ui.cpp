@@ -50,6 +50,7 @@ enum {
     // Звук
     IDC_CHK_AUDIO,
     IDC_CMB_ROUTE,
+    IDC_CMB_PROCESS,
     IDC_SLD_HPVOL,
     IDC_SLD_SPVOL,
     // Меню трея
@@ -163,6 +164,36 @@ static void UpdateSliderLabel(const SliderInfo& si) {
     SetWindowTextW(lab, t.c_str());
 }
 
+static const wchar_t* const kProcAllText = U16("(весь системный звук)");
+
+// Список процессов для комбобокса «только процесс»: первый пункт — весь звук.
+static void FillProcessCombo() {
+    HWND cb = Ctl(IDC_CMB_PROCESS);
+    if (!cb) return;
+    SendMessageW(cb, CB_RESETCONTENT, 0, 0);
+    SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)kProcAllText);
+    std::vector<std::wstring> names;
+    EnumProcessNames(names);
+    for (const auto& n : names) SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)n.c_str());
+}
+
+// Текст комбобокса → имя процесса («весь звук» → пусто; «cs2» → «cs2.exe»).
+static std::wstring ProcessComboValue() {
+    wchar_t buf[128] = L"";
+    GetWindowTextW(Ctl(IDC_CMB_PROCESS), buf, 127);
+    std::wstring v = buf;
+    while (!v.empty() && (v.front() == L' ' || v.front() == L'\t')) v.erase(v.begin());
+    while (!v.empty() && (v.back() == L' ' || v.back() == L'\t')) v.pop_back();
+    if (v == kProcAllText) v.clear();
+    if (!v.empty()) {
+        std::wstring low = v;
+        for (auto& c : low)
+            if (c >= L'A' && c <= L'Z') c = (wchar_t)(c + 32);
+        if (low.size() < 4 || low.compare(low.size() - 4, 4, L".exe") != 0) v += L".exe";
+    }
+    return v;
+}
+
 static void LoadControlsFromSettings() {
     for (const auto& c : kChecks) SendDlgItemMessageW(g_hwnd, c.id, BM_SETCHECK, (g_set.*(c.field)) ? BST_CHECKED : BST_UNCHECKED, 0);
     for (const auto& si : kSliders) {
@@ -173,10 +204,15 @@ static void LoadControlsFromSettings() {
     int lightIdx = ClampI(g_set.lightMode, 0, kLightCount - 1);
     SendDlgItemMessageW(g_hwnd, IDC_CMB_LIGHT, CB_SETCURSEL, lightIdx, 0);
     SendDlgItemMessageW(g_hwnd, IDC_CMB_ROUTE, CB_SETCURSEL, ClampI(g_set.audioRoute, kAudioRouteJack, kAudioRouteSpeaker), 0);
+    if (g_set.audioProcess.empty())
+        SendDlgItemMessageW(g_hwnd, IDC_CMB_PROCESS, CB_SETCURSEL, 0, 0);
+    else
+        SetWindowTextW(Ctl(IDC_CMB_PROCESS), g_set.audioProcess.c_str());
     UpdateSwatch();
 }
 
 static void ApplySettingsChange() {
+    SetCaptureProcess(g_set.audioProcess);  // поток захвата подхватит цель сам (≤2 с)
     g_mgr->SetSettings(g_set);
     InvalidateRect(g_hwnd, nullptr, FALSE);
 }
@@ -593,7 +629,7 @@ static void CreateControls() {
     AddSlider(kSliders[9], 400, 526, 326);
 
     // --- Вкладка «Звук» ---
-    AddGroup(22, 46, 350, 250, U16("Передача звука на геймпад"), 2);
+    AddGroup(22, 46, 350, 300, U16("Передача звука на геймпад"), 2);
     AddCheck(IDC_CHK_AUDIO, 34, 68, 330, U16("Включить звук на геймпаде"), 2);
     MakeCtl(L"STATIC", U16("Вывод:"), SS_LEFT, 0, 0, 34, 96, 70, 20, 2);
     HWND route = MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, IDC_CMB_ROUTE, 108, 92, 230, 200, 2);
@@ -601,8 +637,16 @@ static void CreateControls() {
     SendMessageW(route, CB_ADDSTRING, 0, (LPARAM)U16("Динамик геймпада"));
     AddSlider(kSliders[10], 34, 126, 326, 2);
     AddSlider(kSliders[11], 34, 174, 326, 2);
+    MakeCtl(L"STATIC", U16("Только процесс:"), SS_LEFT, 0, 0, 34, 206, 80, 20, 2);
+    MakeCtl(L"COMBOBOX", L"", CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP, 0, IDC_CMB_PROCESS, 108, 202, 230, 220, 2);
+    MakeCtl(L"STATIC",
+            U16("На геймпад пойдёт звук только этого процесса (и его дочерних),\n"
+                "остальные приложения — нет. Пусто = весь системный звук.\n"
+                "Работает при передаче по Bluetooth."),
+            SS_LEFT, 0, 0, 34, 230, 326, 54, 2);
     MakeCtl(L"STATIC", U16("Громкость применяется к геймпаду сразу, Windows-громкость остаётся как есть."),
-           SS_LEFT, 0, 0, 34, 226, 326, 56, 2);
+           SS_LEFT, 0, 0, 34, 286, 326, 40, 2);
+    FillProcessCombo();
 
     AddGroup(388, 46, 350, 400, U16("Как это работает"), 2);
     MakeCtl(L"STATIC",
@@ -694,6 +738,22 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_set.audioRoute = ClampI((int)SendDlgItemMessageW(hwnd, IDC_CMB_ROUTE, CB_GETCURSEL, 0, 0),
                                           kAudioRouteJack, kAudioRouteSpeaker);
                 ApplySettingsChange();
+                return 0;
+            }
+            if (id == IDC_CMB_PROCESS && code == CBN_DROPDOWN) {
+                // Свежий список процессов при каждом раскрытии; текущий текст сохраняем.
+                wchar_t cur[128] = L"";
+                GetWindowTextW(Ctl(IDC_CMB_PROCESS), cur, 127);
+                FillProcessCombo();
+                SetWindowTextW(Ctl(IDC_CMB_PROCESS), cur);
+                return 0;
+            }
+            if (id == IDC_CMB_PROCESS && (code == CBN_SELCHANGE || code == CBN_KILLFOCUS)) {
+                std::wstring v = ProcessComboValue();
+                if (v != g_set.audioProcess) {
+                    g_set.audioProcess = v;
+                    ApplySettingsChange();
+                }
                 return 0;
             }
             if (id == IDC_BTN_COLOR) {

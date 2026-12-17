@@ -107,6 +107,16 @@ static DWORD ReadDword(HKEY k, const wchar_t* name, DWORD def) {
 static void WriteDword(HKEY k, const wchar_t* name, DWORD v) {
     RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
 }
+static std::wstring ReadStr(HKEY k, const wchar_t* name, const wchar_t* def) {
+    wchar_t buf[256] = L"";
+    DWORD sz = sizeof(buf), type = 0;
+    if (RegQueryValueExW(k, name, nullptr, &type, (LPBYTE)buf, &sz) == ERROR_SUCCESS && type == REG_SZ && buf[0])
+        return buf;
+    return def;
+}
+static void WriteStr(HKEY k, const wchar_t* name, const wchar_t* v) {
+    RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)v, (DWORD)((wcslen(v) + 1) * sizeof(wchar_t)));
+}
 
 void SettingsLoad(Settings& s) {
     Settings d;
@@ -150,6 +160,7 @@ void SettingsLoad(Settings& s) {
     s.audioRoute = ClampI((int)ReadDword(k, L"AudioRoute", d.audioRoute), kAudioRouteJack, kAudioRouteSpeaker);
     s.audioHeadphoneVolume = ClampI((int)ReadDword(k, L"AudioHeadphoneVolume", d.audioHeadphoneVolume), 0, 100);
     s.audioSpeakerVolume = ClampI((int)ReadDword(k, L"AudioSpeakerVolume", d.audioSpeakerVolume), 0, 100);
+    s.audioProcess = ReadStr(k, L"AudioProcess", d.audioProcess.c_str());
     RegCloseKey(k);
 }
 
@@ -192,5 +203,6 @@ void SettingsSave(const Settings& s) {
     WriteDword(k, L"AudioRoute", (DWORD)s.audioRoute);
     WriteDword(k, L"AudioHeadphoneVolume", (DWORD)s.audioHeadphoneVolume);
     WriteDword(k, L"AudioSpeakerVolume", (DWORD)s.audioSpeakerVolume);
+    WriteStr(k, L"AudioProcess", s.audioProcess.c_str());
     RegCloseKey(k);
 }
