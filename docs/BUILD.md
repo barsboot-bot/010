@@ -60,6 +60,30 @@ WASAPI — через `ole32`).
   «USB-аудио: маршрут E0 = …».
 - `ds4hub.exe /exit` закрывает работающую копию (используется установщиком и деинсталлятором).
 
+## Драйвер виртуального геймпада (`driver/`)
+
+UMDF 2.0 HID-минидрайвер (свой виртуальный DualShock 4 вместо ViGEmBus), плюс
+тестовый клиент `padctl.exe`. Подробная инструкция — `driver/README.md`; кратко:
+
+- Требуется **WDK** (компонент Visual Studio, <https://learn.microsoft.com/windows-hardware/drivers/download-the-wdk>)
+  и Windows 11 (≥22000, INF использует `MsHidUmdf`). Сборка: `driver\build.bat` →
+  `driver\dist\{DS4Vhid.dll,DS4Vhid.inf,DS4Vhid.cat,padctl.exe}` (TestSign-подпись).
+- Тестовая подпись один раз: `bcdedit /set testsigning on` + перезагрузка.
+- Установка из `driver\dist\`:
+
+  ```
+  devcon install DS4Vhid.inf root\DS4VhidPad
+  devcon install DS4Vhid.inf root\DS4VhidCtl
+  ```
+
+  (devcon — из `Windows Kits\10\Tools\x64\`).
+- Проверка: `joy.cpl` (устройство «DS4Vhid Virtual DualShock 4»), затем
+  `dist\padctl.exe` — гоняет тест-паттерн через feature-отчёты и печатает
+  вибро/подсветку. Удаление: `devcon remove root\DS4VhidPad` / `root\DS4VhidCtl`.
+- Ограничения v1: устройство HID/DirectInput, **не XInput** (XInput-игры не видят
+  без внешней трансляции, как и на Linux-эмуляции); строка-продукт не реализована;
+  один пад. Интеграция с DS4Hub (замена `app/src/vigem.cpp`) — следующий шаг.
+
 ## Проверка кросс-сборки (Linux)
 
 `scripts/build-zig.sh` проверялся с zig 0.17.1: результат — `dist/ds4hub.exe` ~720 КБ,

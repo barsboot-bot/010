@@ -94,13 +94,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## ViGEmBus и HidHide (в установщике)
+## ViGEmBus и HidHide (в установщике и дескрипторе драйвера)
 
 Установщик `DS4Hub-Setup-*.exe` (собирается из `setup/installer.iss` командой
 `setup/package.bat`) несёт **неизменённые, подписанные** установщики драйверов Nefarius и
 запускает их молча (`/exenoui /qn /norestart`), только если соответствующий драйвер не
 установлен. В git эти бинарники не хранятся; `setup/package.bat` скачивает их с GitHub
 Releases. Контрольные суммы — те, что опубликованы/указаны в манифестах пакетов:
+
+Кроме того, собственный виртуальный геймпад `driver/ds4vhid.c` использует **без изменений**
+дескриптор HID-отчёта `G_Ds4ReportDescriptor` (467 байт) из `sys/Ds4Pdo.cpp` проекта
+ViGEmBus — лицензия BSD-3-Clause приведена ниже, распространяется и на этот файл.
 
 | Компонент | Файл | Размер | SHA-256 |
 |---|---|---|---|
@@ -163,6 +167,39 @@ NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPO
 NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
 OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## Драйвер DS4Vhid — vhidmini2 из Windows-driver-samples
+
+`driver/` — виртуальный HID-геймпад (UMDF 2.0). Драйвер построен на образце
+[hid/vhidmini2](https://github.com/microsoft/Windows-driver-samples/tree/main/hid/vhidmini2)
+проекта Windows-driver-samples (MIT, ниже): структура `DriverEntry`/`EvtDeviceAdd`,
+обработка IOCTL HID-минидрайвера, обёртки `RequestGetHidXferPacket`, макросы
+`GOTO_CLEANUP` и секции INF. Содержимое адаптировано под наши устройства, статусную
+область и feature-отчёты; структура и отдельные решения — оттуда.
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## Ссылки на другие проекты (код не взят)

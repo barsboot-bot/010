@@ -5,6 +5,7 @@
 *.o
 *.obj
 app/obj/
+build/
 dist/
 setup/redist/
 

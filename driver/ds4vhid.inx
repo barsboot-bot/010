@@ -1,0 +1,108 @@
+; DS4Vhid - virtual DualShock 4 gamepad (UMDF 2.0 HID minidriver).
+;
+; Two root-enumerated devices share one driver binary and one service:
+;   root\DS4VhidPad - the virtual DS4 pad (HID minidriver, MsHidUmdf plumbing)
+;   root\DS4VhidCtl - vendor sideband device (feature reports carry the channel)
+;
+; Install (elevated, after testsigning is on - see README.md):
+;   devcon install ds4vhid.inx root\DS4VhidPad
+;   devcon install ds4vhid.inx root\DS4VhidCtl
+;
+; This INF depends on MsHidUmdf.inf (Windows 11, build 22000+).
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%ProviderString%
+DriverVer=12/15/2026,1.0.0.0
+CatalogFile=DS4Vhid.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1=%Disk_Description%,,,
+
+[SourceDisksFiles]
+DS4Vhid.dll=1
+
+; ================= Device sections =====================
+
+[Manufacturer]
+%MfgString%=Standard,NT$ARCH$.10.0...22000
+
+[Standard.NT$ARCH$.10.0...22000]
+%PadDesc%=DS4VhidPad, root\DS4VhidPad
+%CtlDesc%=DS4VhidCtl, root\DS4VhidCtl
+
+; --- Virtual DS4 pad: HID minidriver (same layout as Microsoft's vhidmini2) ---
+
+[DS4VhidPad.NT]
+CopyFiles=DS4Vhid.CopyFiles
+Include=MsHidUmdf.inf
+Needs=MsHidUmdf.NT
+Include=WUDFRd.inf
+Needs=WUDFRD_LowerFilter.NT
+
+[DS4VhidPad.NT.hw]
+Include=MsHidUmdf.inf
+Needs=MsHidUmdf.NT.hw
+Include=WUDFRd.inf
+Needs=WUDFRD_LowerFilter.NT.hw
+
+[DS4VhidPad.NT.Services]
+Include=MsHidUmdf.inf
+Needs=MsHidUmdf.NT.Services
+Include=WUDFRd.inf
+Needs=WUDFRD_LowerFilter.NT.Services
+
+[DS4VhidPad.NT.Filters]
+Include=WUDFRd.inf
+Needs=WUDFRD_LowerFilter.NT.Filters
+
+[DS4VhidPad.NT.Wdf]
+UmdfService="DS4Vhid", DS4Vhid_Install
+UmdfServiceOrder=DS4Vhid
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction=Copy
+UmdfFsContextUsePolicy=CanUseFsContext2
+
+; --- Sideband control device: plain UMDF 2 device (custom feature reports) ---
+
+[DS4VhidCtl.NT]
+CopyFiles=DS4Vhid.CopyFiles
+Include=WUDFRd.inf
+Needs=WUDFRD.NT
+
+[DS4VhidCtl.NT.Services]
+Include=WUDFRd.inf
+Needs=WUDFRD.NT.Services
+
+[DS4VhidCtl.NT.Wdf]
+UmdfService="DS4Vhid", DS4Vhid_Install
+UmdfServiceOrder=DS4Vhid
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction=Copy
+UmdfFsContextUsePolicy=CanUseFsContext2
+
+[DS4Vhid_Install]
+UmdfLibraryVersion=$UMDFVERSION$
+ServiceBinary="%13%\DS4Vhid.dll"
+
+; ================= copy files =================
+
+[DS4Vhid.CopyFiles]
+DS4Vhid.dll
+
+;---------------------------------------------------------------;
+
+[Strings]
+ProviderString     ="DS4 Hub contributors"
+ManufacturerString ="DS4 Hub contributors"
+Disk_Description   ="DS4Vhid virtual gamepad driver"
+PadDesc            ="DS4Vhid Virtual DualShock 4 (gamepad)"
+CtlDesc            ="DS4Vhid Control (sideband)"

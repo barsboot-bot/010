@@ -98,6 +98,12 @@ Common Controls 6 + DPI PerMonitorV2 + `asInvoker`, VERSIONINFO 1.0.0.0), лин
 сборки («Built …/Done» или ошибки) остаётся до нажатия клавиши. Пауза отключается переменной
 окружения `DS4HUB_NOPAUSE=1` (для скриптов/CI).
 
+Виртуальный геймпад (UMDF-драйвер, отдельная цель; нужен WDK):
+
+```bat
+driver\build.bat   :: см. driver\README.md: сборка, тестовая подпись, установка, padctl
+```
+
 Кросс-сборка из Linux (zig 0.17+):
 
 ```sh
