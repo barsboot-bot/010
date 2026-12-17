@@ -558,7 +558,7 @@ struct BtAudioSession {
         uint8_t report[462];
         // poll=0 — как только звук включён (в DS4Native именно так), цель — гнездо/динамик.
         Ds4BuildAudioStreamBt(report, frameNo, speaker.load(), refs, 0);
-        if (!pad->WriteOutput(report, 462)) {
+        if (!pad->WriteAudio(report, 462)) {
             double now = NowMs();
             if (now - lastFailLogMs > 5000) {
                 lastFailLogMs = now;
@@ -654,6 +654,7 @@ bool PadAudioSyncBt(HidPad& pad, const Settings& s) {
     sess->acquired = true;
     sess->stopEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     sess->thread = CreateThread(nullptr, 0, BtAudioSession::Tramp, sess.get(), 0, nullptr);
+    if (sess->thread) SetThreadPriority(sess->thread, THREAD_PRIORITY_BELOW_NORMAL);  // ввод важнее звука
     if (!sess->stopEvt || !sess->thread) {
         Log(L"Звук: не удалось создать поток передачи (код %lu)", (unsigned long)GetLastError());
         sess->Stop();

@@ -35,6 +35,10 @@ public:
 
     // Запись выходного отчёта (с таймаутом 200 мс; при неудаче — HidD_SetOutputReport).
     bool WriteOutput(const uint8_t* data, DWORD len);
+    // Аудио-запись: короткий таймаут и без синхронного fallback. Кадр можно
+    // пропустить, но нельзя блокировать ни аудио-поток, ни записи света/вибрации
+    // (общий writeCs_ из-за этого замирал ввод при перегрузке линка).
+    bool WriteAudio(const uint8_t* data, DWORD len);
 
     // Feature-отчёт: data[0] должен содержать номер отчёта; при чтении он же возвращается.
     bool GetFeature(uint8_t* data, DWORD len);
@@ -52,11 +56,13 @@ private:
     HANDLE handle_ = INVALID_HANDLE_VALUE;
     HANDLE readEvent_ = nullptr;
     HANDLE writeEvent_ = nullptr;
+    HANDLE audioEvent_ = nullptr;  // отдельное событие — аудио пишет параллельно со светом
     PadInfo info_;
     DWORD inLen_ = 64;
     DWORD outLen_ = 32;
     DWORD featureLen_ = 64;
     CRITICAL_SECTION writeCs_;
+    CRITICAL_SECTION audioCs_;  // только для WriteAudio: свет/вибрация на него не ждут
     bool csInit_ = false;
 };
 

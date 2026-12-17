@@ -116,10 +116,12 @@ bool HidPad::Open(const PadInfo& info) {
     featureLen_ = caps.FeatureReportByteLength ? caps.FeatureReportByteLength : 64;
     if (!csInit_) {
         InitializeCriticalSection(&writeCs_);
+        InitializeCriticalSection(&audioCs_);
         csInit_ = true;
     }
     readEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     writeEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    audioEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     return true;
 }
 
@@ -131,6 +133,7 @@ void HidPad::Close() {
     }
     if (readEvent_) { CloseHandle(readEvent_); readEvent_ = nullptr; }
     if (writeEvent_) { CloseHandle(writeEvent_); writeEvent_ = nullptr; }
+    if (audioEvent_) { CloseHandle(audioEvent_); audioEvent_ = nullptr; }
 }
 
 bool HidPad::Read(void* buf, DWORD len, DWORD timeoutMs, DWORD& got) {
@@ -166,6 +169,7 @@ bool HidPad::WriteOutput(const uint8_t* data, DWORD len) {
     if (handle_ == INVALID_HANDLE_VALUE) return false;
     EnterCriticalSection(&writeCs_);
     bool ok = false;
+    bool timedOut = false;
     if (writeEvent_) {
         OVERLAPPED ov = {};
         ov.hEvent = writeEvent_;
@@ -174,15 +178,20 @@ bool HidPad::WriteOutput(const uint8_t* data, DWORD len) {
         if (WriteFile(handle_, data, len, &n, &ov)) {
             ok = true;
         } else if (GetLastError() == ERROR_IO_PENDING) {
-            if (WaitForSingleObject(writeEvent_, 200) == WAIT_OBJECT_0)
+            if (WaitForSingleObject(writeEvent_, 100) == WAIT_OBJECT_0)
                 ok = GetOverlappedResult(handle_, &ov, &n, FALSE) != 0;
             else {
+                // Линк занят (например, аудио-потоком): отменяем и молча
+                // повторим в следующем цикле. Синхронный fallback при таймауте
+                // нельзя — HidD_SetOutputReport без таймаута замирает на
+                // перегруженном BT и подвешивает свет/вибрацию/ввод.
+                timedOut = true;
                 CancelIoEx(handle_, &ov);
                 GetOverlappedResult(handle_, &ov, &n, TRUE);
             }
         }
     }
-    if (!ok) {
+    if (!ok && !timedOut) {
         // Запасной путь — через управляющий канал; HidD_SetOutputReport требует точную длину отчёта.
         if (outLen_ >= len) {
             std::vector<uint8_t> tmp(outLen_, 0);
@@ -193,6 +202,31 @@ bool HidPad::WriteOutput(const uint8_t* data, DWORD len) {
         }
     }
     LeaveCriticalSection(&writeCs_);
+    return ok;
+}
+
+bool HidPad::WriteAudio(const uint8_t* data, DWORD len) {
+    if (handle_ == INVALID_HANDLE_VALUE || !audioEvent_) return false;
+    EnterCriticalSection(&audioCs_);
+    bool ok = false;
+    OVERLAPPED ov = {};
+    ov.hEvent = audioEvent_;
+    ResetEvent(audioEvent_);
+    DWORD n = 0;
+    if (WriteFile(handle_, data, len, &n, &ov)) {
+        ok = true;
+    } else if (GetLastError() == ERROR_IO_PENDING) {
+        // 40 мс при кадре раз в 16 мс: при перегрузке просто пропускаем кадр.
+        if (WaitForSingleObject(audioEvent_, 40) == WAIT_OBJECT_0)
+            ok = GetOverlappedResult(handle_, &ov, &n, FALSE) != 0;
+        else {
+            CancelIoEx(handle_, &ov);
+            GetOverlappedResult(handle_, &ov, &n, TRUE);
+        }
+    }
+    // Никакого синхронного HidD_SetOutputReport: 462 байта по занятому линку
+    // блокируют поток на сотни миллисунд — DSP лучше получит паузу.
+    LeaveCriticalSection(&audioCs_);
     return ok;
 }
 
